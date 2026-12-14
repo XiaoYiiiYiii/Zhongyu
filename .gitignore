@@ -1,0 +1,54 @@
+# ===== 依赖 =====
+node_modules/
+npm-debug.log*
+
+# ===== 环境变量与密钥（绝不提交）=====
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# ===== 本地 PostgreSQL 数据目录（各几十 MB，绝不能进仓库）=====
+local-db/
+default-data-disabled/
+
+# ===== 数据库导出与备份 =====
+backup/
+*.dump
+*.sql.gz
+*.backup
+
+# ===== 日志与上传文件 =====
+logs/
+*.log
+public/uploads/
+uploads/
+tmp/
+
+# ===== 发布包与压缩包 =====
+update.zip
+*.zip
+*.tar.gz
+dist/
+
+# ===== 系统垃圾文件 =====
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== 本机一次性补丁脚本（改完即弃，不进版本库）=====
+patch-*.mjs
+fix-*.mjs
+smoke-*.mjs
+test-*.mjs
+*-before.txt
+*-after.txt
+new-*.txt
+*-routes.txt
+*-ui.txt
+*.txt
+
+# ===== Agent / 工具临时文件 =====
+.tmp-*
+.box-agent-*

@@ -1,0 +1,11 @@
+import {readFile} from 'node:fs/promises';
+import {spawn} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const config=JSON.parse(await readFile(path.join(root,'local-db','app-config.json'),'utf8'));
+if(config.host!=='127.0.0.1'||config.port!==55432||config.database!=='zhongyu_test')throw Error('本机配置不匹配，已拒绝启动');
+const url=new URL('postgresql://127.0.0.1:55432/zhongyu_test');url.username=config.user;url.password=config.password;
+const child=spawn(process.execPath,['server.js'],{cwd:root,env:{...process.env,DATABASE_URL:url.toString(),HOST:'127.0.0.1',LOCAL_SETUP_ENABLED:'1',PORT:process.env.PORT||'3000'},stdio:'inherit'});
+child.on('exit',(code,signal)=>{if(signal)console.error('服务已停止：',signal);process.exitCode=code??1});
+for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>child.kill(signal));
