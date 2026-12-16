@@ -104,3 +104,40 @@ button.mini:hover{border-color:#0a7168;color:#0a7168}
 .itemrow{border:1px solid #d8dee4;border-radius:8px;padding:12px;margin:0 0 12px}
 .itemrow legend{font-weight:600;padding:0 6px}
 .itemrow .hint{min-height:1.2em;margin:6px 0;font-size:.9em;color:#5b6b7a}
+
+/* ===== 闲置车辆 / 司机面板 ===== */
+.ledger-split{display:grid;grid-template-columns:minmax(0,1fr) 268px;gap:16px;align-items:start}
+.ledger-main{min-width:0}
+.idle-panel{position:sticky;top:12px;background:#fff;border:1px solid #dce7e3;border-radius:12px;padding:13px;box-shadow:0 4px 18px #173c3607;max-height:calc(100vh - 24px);overflow:auto}
+.idle-head .row{align-items:center}
+.idle-head strong{font-size:15px}
+.idle-head .muted{margin:5px 0}
+.idle-acts{display:flex;gap:5px;flex:0 0 auto}
+.idle-acts .mini{width:auto}
+.idle-filter{display:flex;align-items:center;gap:6px;font-size:12px;color:#5a726c;margin:8px 0 2px}
+.idle-filter select{min-height:30px;padding:4px 6px;font-size:12px;flex:1}
+.idle-list{display:grid;gap:9px;margin-top:9px}
+.idle-card{position:relative;border:1px solid #dce7e3;border-left:3px solid #71ada0;border-radius:10px;padding:9px 10px 30px;background:#fbfdfc;cursor:pointer;transition:box-shadow .15s,border-color .15s}
+.idle-card:hover,.idle-card:focus-visible{border-color:#71ada0;box-shadow:0 3px 12px #173c3614;outline:none}
+.idle-card.warn{border-left-color:#e0a13a;background:#fffaf0}
+.idle-card .row{align-items:center;gap:6px}
+.idle-card strong{font-size:15px;letter-spacing:.3px}
+.idle-sub{margin:3px 0 0;font-size:12px;color:#5a726c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.idle-sub .tel{color:#086b63;font-weight:700;text-decoration:none}
+.idle-meta{margin:4px 0 0;font-size:11px;color:#7b8f8a}
+.idle-meta .back{color:#3a67a5}
+.idle-meta .over{color:#a8690f}
+.idle-snooze{position:absolute;right:7px;bottom:6px;border:1px solid #dbe6e2;background:#fff;color:#5a726c;border-radius:6px;font-size:11px;padding:3px 7px;min-height:0;width:auto}
+.idle-snooze:hover{border-color:#a9c3bc;color:#17302d}
+.idle-toggle{border:1px solid #dce7e3;background:#f4faf8;color:#47645c;border-radius:8px;font-size:12px;padding:8px 6px;min-height:0;letter-spacing:2px;width:100%}
+.idle-panel.collapsed{padding:7px 5px}
+.idle-panel.collapsed .idle-toggle{width:100%;min-height:88px;writing-mode:vertical-rl}
+.empty-state.small{padding:22px 10px}
+.empty-state.small .empty-icon{font-size:26px}
+.empty-state.small h3{font-size:14px}
+.notice.err{background:#fdecec;color:#8f3b38}
+@media(max-width:1100px){.ledger-split{grid-template-columns:minmax(0,1fr) 58px}.idle-panel{padding:6px 4px}.idle-panel:not(.collapsed) .idle-head,.idle-panel:not(.collapsed) .idle-list{display:none}.idle-panel .idle-toggle{display:block}}
+@media(max-width:700px){.ledger-split{grid-template-columns:1fr}.idle-panel{position:static;max-height:none;padding:12px}.idle-panel:not(.collapsed) .idle-head,.idle-panel:not(.collapsed) .idle-list{display:block}.idle-panel .idle-toggle{display:none}.idle-card{padding-bottom:9px}.idle-snooze{position:static;margin-top:7px;width:auto}.idle-sub{white-space:normal}}
+.ledger-split:has(.idle-panel.collapsed){grid-template-columns:minmax(0,1fr) 46px}
+.idle-panel .idle-strip{display:none}
+@media(max-width:1100px) and (min-width:701px){.idle-panel:not(.collapsed) .idle-strip{display:block}}
