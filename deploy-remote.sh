@@ -27,11 +27,12 @@ $SSH "$USER@$HOST" "cd /tmp/zy/zhongyu-main && \
   sudo cp server.js $APP/ && \
   sudo cp public/app.js public/style.css $APP/public/ && \
   sudo mkdir -p $APP/lib && sudo cp lib/idle.js $APP/lib/ && \
-  sudo cp sql/014_idle_vehicles.sql $APP/sql/ && \
+  sudo cp sql/014_idle_vehicles.sql sql/015_frequent_shippers.sql $APP/sql/ && \
   echo COPY_OK"
 
-echo "== 4) 014 迁移 + 补授权 =="
+echo "== 4) 014 + 015 迁移 + 补授权 =="
 $SSH "$USER@$HOST" "sudo -u postgres psql -d zhongyu -v ON_ERROR_STOP=1 -f $APP/sql/014_idle_vehicles.sql"
+$SSH "$USER@$HOST" "sudo -u postgres psql -d zhongyu -v ON_ERROR_STOP=1 -f $APP/sql/015_frequent_shippers.sql"
 $SSH "$USER@$HOST" "sudo -u postgres psql -d zhongyu \
   -c 'GRANT ALL ON ALL TABLES IN SCHEMA public TO zhongyu_app' \
   -c 'GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO zhongyu_app'"
