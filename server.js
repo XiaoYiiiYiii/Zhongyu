@@ -56,8 +56,9 @@ async function listBills(u,url){
  return r.rows;
 }
 function billFilters(u,url,date){
- const where=['w.business_date=$1'],args=[date];
- if(u.role==='customer')where.push(`w.shipper_id=$${args.push(u.organization_id)}`);
+ const todo=url.searchParams.get('todo');const where=todo?[]:['w.business_date=$1'],args=todo?[]:[date];
+ if(todo){const H="COALESCE(NULLIF((SELECT value FROM app_settings WHERE key='unloading_timeout_hours'),'')::numeric,12)";const map={arrival_overdue:"w.order_status='已下单' AND EXISTS(SELECT 1 FROM waybill_items wi WHERE wi.waybill_id=w.id AND wi.arrival_date<=current_date)",arrival_soon:"w.order_status='已下单' AND EXISTS(SELECT 1 FROM waybill_items wi WHERE wi.waybill_id=w.id AND wi.arrival_date>current_date AND wi.arrival_date<=current_date+3)",unloading:`w.order_status<>'取消' AND t.status='在卸' AND t.unloading_at IS NOT NULL AND t.unloading_at<=now()-(${H}||' hours')::interval AND NOT EXISTS(SELECT 1 FROM receipts rc WHERE rc.waybill_id=w.id)`,unsigned:"w.order_status='已发' AND w.sent_at IS NOT NULL AND w.sent_at<=now()-interval '24 hours' AND NOT EXISTS(SELECT 1 FROM receipts rc WHERE rc.waybill_id=w.id)"};assert(map[todo],'待办筛选无效');where.push(map[todo])}
+if(u.role==='customer')where.push(`w.shipper_id=$${args.push(u.organization_id)}`);
  if(u.role==='driver')where.push(`t.driver_user_id=$${args.push(u.id)}`);
  const shipper=url.searchParams.get('shipper_id');
  if(shipper){let id=parseId(shipper);if(u.role==='customer')assert(id===Number(u.organization_id),'无权查看其他货主',403);where.push(`w.shipper_id=$${args.push(id)}`)}
@@ -286,6 +287,7 @@ if(method==='POST'&&pathname==='/api/login'){let b=await body(req);let r=await d
 let u=await auth(req);if(method==='GET'&&pathname==='/api/me')return json(res,200,u);if(method==='POST'&&pathname==='/api/logout'){let token=req.headers.authorization.split(' ')[1];await db('UPDATE auth_sessions SET revoked_at=now() WHERE token_hash=$1',[hashToken(token)]);return json(res,200,{ok:true})}
 if(method==='GET'&&pathname==='/api/shippers'){allow(u,['admin','dispatcher']);let r=await db("SELECT id,name,active FROM organizations WHERE kind='shipper' AND deleted_at IS NULL ORDER BY active DESC,name");return json(res,200,r.rows)}
 if(method==='GET'&&pathname==='/api/idle-vehicles')return json(res,200,await idleVehicles(u));
+if(method==='GET'&&pathname==='/api/todo')return json(res,200,await todoSummary(u));
 if(method==='POST'&&pathname==='/api/idle-vehicles/snooze'){allow(u,['admin','dispatcher']);let b=await body(req),vid=parseId(b.vehicle_id),on=b.snoozed!==false;if(on)await db('INSERT INTO vehicle_snooze(vehicle_id,day,created_by) VALUES($1,current_date,$2) ON CONFLICT(vehicle_id,day) DO UPDATE SET created_by=$2,created_at=now()',[vid,u.id]);else await db('DELETE FROM vehicle_snooze WHERE vehicle_id=$1 AND day=current_date',[vid]);return json(res,200,{ok:true,snoozed:on})}
 if(method==='GET'&&pathname==='/api/settings'){allow(u,['admin','dispatcher']);return json(res,200,{unloading_timeout_hours:await unloadingTimeoutHours()})}
 if(method==='PATCH'&&pathname==='/api/settings'){allow(u,['admin']);let b=await body(req),h=Number(b.unloading_timeout_hours);assert(Number.isFinite(h)&&h>0&&h<=168,'超时小时数须在 1-168 之间');await db("INSERT INTO app_settings(key,value,updated_at) VALUES('unloading_timeout_hours',$1,now()) ON CONFLICT(key) DO UPDATE SET value=$1,updated_at=now()",[String(h)]);return json(res,200,{unloading_timeout_hours:h})}
@@ -817,6 +819,36 @@ async function unloadingTimeoutHours(){
   const r=await db("SELECT value FROM app_settings WHERE key='unloading_timeout_hours'");
   const n=Number(r.rows[0]?.value);
   return Number.isFinite(n)&&n>0?n:12;
+}
+
+// 服务端：今日待办汇总 + 台账按待办筛选
+async function todoSummary(u){
+  allow(u,['admin','dispatcher']);
+  const hours=await unloadingTimeoutHours();
+  const h=String(hours);
+  const r=await db(`SELECT
+    (SELECT COUNT(*)::int FROM planned_waybills WHERE status IN ('待排车','已预派')) AS plans,
+    (SELECT COUNT(DISTINCT w.id)::int FROM waybills w JOIN waybill_items wi ON wi.waybill_id=w.id
+       WHERE w.order_status='已下单' AND wi.arrival_date<=current_date) AS arrival_overdue,
+    (SELECT COUNT(DISTINCT w.id)::int FROM waybills w JOIN waybill_items wi ON wi.waybill_id=w.id
+       WHERE w.order_status='已下单' AND wi.arrival_date>current_date AND wi.arrival_date<=current_date+3) AS arrival_soon,
+    (SELECT COUNT(DISTINCT w.id)::int FROM waybills w JOIN trip_waybills tw ON tw.waybill_id=w.id JOIN trips t ON t.id=tw.trip_id
+       WHERE w.order_status<>'取消' AND t.status='在卸' AND t.unloading_at IS NOT NULL
+         AND t.unloading_at<=now()-($1||' hours')::interval
+         AND NOT EXISTS(SELECT 1 FROM receipts rc WHERE rc.waybill_id=w.id)) AS unloading,
+    (SELECT COUNT(*)::int FROM waybills w
+       WHERE w.order_status='已发' AND w.sent_at IS NOT NULL AND w.sent_at<=now()-interval '24 hours'
+         AND NOT EXISTS(SELECT 1 FROM receipts rc WHERE rc.waybill_id=w.id)) AS unsigned`,[h]);
+  const o=r.rows[0];
+  const unl=(await db(`SELECT DISTINCT w.id AS waybill_id,w.waybill_no,v.plate
+     FROM waybills w JOIN trip_waybills tw ON tw.waybill_id=w.id JOIN trips t ON t.id=tw.trip_id
+     JOIN vehicles v ON v.id=t.vehicle_id
+     WHERE w.order_status<>'取消' AND t.status='在卸' AND t.unloading_at IS NOT NULL
+       AND t.unloading_at<=now()-($1||' hours')::interval
+       AND NOT EXISTS(SELECT 1 FROM receipts rc WHERE rc.waybill_id=w.id)
+     ORDER BY w.id DESC LIMIT 20`,[h])).rows;
+  return {hours,plans:o.plans,arrival:{overdue:o.arrival_overdue,soon:o.arrival_soon},
+    unloading:{count:o.unloading,items:unl},unsigned:o.unsigned,docs:{count:0,ready:false}};
 }
 
 async function idleVehicles(u){

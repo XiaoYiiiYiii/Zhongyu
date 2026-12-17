@@ -141,3 +141,78 @@ button.mini:hover{border-color:#0a7168;color:#0a7168}
 .ledger-split:has(.idle-panel.collapsed){grid-template-columns:minmax(0,1fr) 46px}
 .idle-panel .idle-strip{display:none}
 @media(max-width:1100px) and (min-width:701px){.idle-panel:not(.collapsed) .idle-strip{display:block}}
+/* ===== 今日待办（左侧，与闲置面板对称）===== */
+.todo-panel{position:sticky;top:12px;background:#fff;border:1px solid #dce7e3;border-radius:12px;padding:13px;box-shadow:0 4px 18px #173c3607;max-height:calc(100vh - 24px);overflow:auto}
+.todo-head .row{align-items:center}
+.todo-head strong{font-size:15px}
+.todo-head .muted{margin:5px 0;line-height:1.5}
+.todo-acts{display:flex;gap:5px;flex:0 0 auto}
+.todo-acts .mini{width:auto}
+.todo-list{display:grid;gap:8px;margin-top:9px}
+.ti-btn{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;border:1px solid #dce7e3;border-left:3px solid #c9d8d3;border-radius:9px;background:#fbfdfc;padding:9px 10px;min-height:0;cursor:pointer;transition:border-color .15s,box-shadow .15s}
+.ti-btn:hover{border-color:#71ada0;box-shadow:0 3px 12px #173c3614}
+.ti-btn .ti-label{font-size:13px;color:#33504b}
+.ti-btn .ti-num{font-size:19px;font-weight:700;color:#17302d;line-height:1}
+.ti-btn .ti-num i{font-style:normal;font-size:11px;font-weight:400;color:#6d8480;margin-left:2px}
+.ti-btn.hot{border-left-color:#c9584f;background:#fdf3f2}
+.ti-btn.hot .ti-num{color:#b2372f}
+.ti-btn.warn{border-left-color:#e0a13a;background:#fffaf0}
+.ti-btn.warn .ti-num{color:#a8690f}
+.ti-btn.danger{border-left-color:#c9584f;background:#fdf3f2}
+.ti-btn.danger .ti-num{color:#b2372f}
+.ti-btn.zero{border-left-color:#dfe7e4;background:#fafbfb}
+.ti-btn.zero .ti-label{color:#93a5a1}
+.ti-btn.zero .ti-num{color:#b3c2be}
+.ti-btn.on{border-color:#71ada0;box-shadow:inset 0 0 0 1px #71ada0}
+.ti-block{border:1px solid #dce7e3;border-left:3px solid #c9d8d3;border-radius:9px;background:#fbfdfc;padding:7px 8px 8px}
+.ti-block.warn{border-left-color:#e0a13a;background:#fffaf0}
+.ti-block>.ti-label{display:block;font-size:13px;color:#33504b;padding:0 2px 2px}
+.ti-block .ti-btn{border:0;border-radius:7px;background:transparent;padding:3px 2px;box-shadow:none}
+.ti-block .ti-btn:hover{background:#eef6f3}
+.ti-block .ti-btn.warn{background:transparent}
+.ti-block .ti-btn.warn .ti-label{color:#7d5a17}
+.ti-block .ti-btn.warn .ti-num{color:#a8690f}
+.ti-sub{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
+.ti-link{border:0;background:none;padding:2px 0;min-height:0;font-size:12px;color:#47645c;cursor:pointer;text-align:left}
+.ti-link:hover{text-decoration:underline}
+.ti-link.danger{color:#b2372f;font-weight:700}
+.ti-link.zero{color:#9fb0ac}
+.ti-link.on{text-decoration:underline}
+.todo-plates{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+.todo-plate{border:1px solid #eccd92;background:#fff;color:#8a5a10;border-radius:6px;font-size:12px;font-weight:700;padding:3px 7px;min-height:0;width:auto;cursor:pointer}
+.todo-plate:hover{border-color:#e0a13a;background:#fff6e4}
+.todo-active{margin:9px 0 0;font-size:12px;color:#47645c;background:#f0f7f4;border-radius:8px;padding:7px 8px;line-height:1.5}
+.todo-toggle{border:1px solid #dce7e3;background:#f4faf8;color:#47645c;border-radius:8px;font-size:12px;padding:8px 6px;min-height:0;letter-spacing:2px;width:100%}
+.todo-panel.collapsed{padding:7px 5px}
+.todo-panel.collapsed .todo-toggle{width:100%;min-height:88px;writing-mode:vertical-rl}
+@media(max-width:1100px){
+  .ledger-split.with-todo{grid-template-columns:minmax(0,1fr) 58px;grid-template-areas:"todo todo" "main idle"}
+  .todo-panel{grid-area:todo;position:static;max-height:none;padding:10px}
+  .ledger-main{grid-area:main;min-width:0}
+  .idle-panel{grid-area:idle}
+  .todo-list{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+  .ti-block{grid-row:span 1}
+}
+@media(max-width:700px){
+  .ledger-split.with-todo{grid-template-columns:1fr;grid-template-areas:"todo" "main" "idle"}
+  .todo-list{grid-template-columns:1fr}
+  .todo-panel.collapsed .todo-toggle{writing-mode:horizontal-tb;min-height:0}
+}
+/* 今日待办：三栏网格（含收起态与窄屏） */
+.ledger-split.with-todo{grid-template-columns:240px minmax(0,1fr) 268px}
+.ledger-split.with-todo:has(.idle-panel.collapsed){grid-template-columns:240px minmax(0,1fr) 46px}
+.ledger-split.with-todo:has(.todo-panel.collapsed){grid-template-columns:46px minmax(0,1fr) 268px}
+.ledger-split.with-todo:has(.todo-panel.collapsed):has(.idle-panel.collapsed){grid-template-columns:46px minmax(0,1fr) 46px}
+@media(max-width:1100px){
+  .ledger-split.with-todo,
+  .ledger-split.with-todo:has(.idle-panel.collapsed),
+  .ledger-split.with-todo:has(.todo-panel.collapsed),
+  .ledger-split.with-todo:has(.todo-panel.collapsed):has(.idle-panel.collapsed){grid-template-columns:minmax(0,1fr) 58px;grid-template-areas:"todo todo" "main idle"}
+  .todo-panel.collapsed .todo-toggle{writing-mode:horizontal-tb;min-height:0}
+}
+@media(max-width:700px){
+  .ledger-split.with-todo,
+  .ledger-split.with-todo:has(.idle-panel.collapsed),
+  .ledger-split.with-todo:has(.todo-panel.collapsed),
+  .ledger-split.with-todo:has(.todo-panel.collapsed):has(.idle-panel.collapsed){grid-template-columns:1fr;grid-template-areas:"todo" "main" "idle"}
+}
