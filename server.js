@@ -288,6 +288,7 @@ let u=await auth(req);if(method==='GET'&&pathname==='/api/me')return json(res,20
 if(method==='GET'&&pathname==='/api/shippers'){allow(u,['admin','dispatcher']);let r=await db("SELECT id,name,active FROM organizations WHERE kind='shipper' AND deleted_at IS NULL ORDER BY active DESC,name");return json(res,200,r.rows)}
 if(method==='GET'&&pathname==='/api/idle-vehicles')return json(res,200,await idleVehicles(u));
 if(method==='GET'&&pathname==='/api/todo')return json(res,200,await todoSummary(u));
+if(method==='GET'&&pathname==='/api/calendar')return json(res,200,await calendarCounts(u,url));
 if(method==='POST'&&pathname==='/api/idle-vehicles/snooze'){allow(u,['admin','dispatcher']);let b=await body(req),vid=parseId(b.vehicle_id),on=b.snoozed!==false;if(on)await db('INSERT INTO vehicle_snooze(vehicle_id,day,created_by) VALUES($1,current_date,$2) ON CONFLICT(vehicle_id,day) DO UPDATE SET created_by=$2,created_at=now()',[vid,u.id]);else await db('DELETE FROM vehicle_snooze WHERE vehicle_id=$1 AND day=current_date',[vid]);return json(res,200,{ok:true,snoozed:on})}
 if(method==='GET'&&pathname==='/api/settings'){allow(u,['admin','dispatcher']);return json(res,200,{unloading_timeout_hours:await unloadingTimeoutHours()})}
 if(method==='PATCH'&&pathname==='/api/settings'){allow(u,['admin']);let b=await body(req),h=Number(b.unloading_timeout_hours);assert(Number.isFinite(h)&&h>0&&h<=168,'超时小时数须在 1-168 之间');await db("INSERT INTO app_settings(key,value,updated_at) VALUES('unloading_timeout_hours',$1,now()) ON CONFLICT(key) DO UPDATE SET value=$1,updated_at=now()",[String(h)]);return json(res,200,{unloading_timeout_hours:h})}
@@ -822,6 +823,26 @@ async function unloadingTimeoutHours(){
 }
 
 // 服务端：今日待办汇总 + 台账按待办筛选
+// ===== 运单日历：按月统计每天票数与待发计划 =====
+async function calendarCounts(u,url){
+  allow(u,['admin','dispatcher']);
+  const month=url.searchParams.get('month')||new Date().toISOString().slice(0,7);
+  assert(/^\d{4}-\d{2}$/.test(month),'月份格式应为 YYYY-MM');
+  const from=month+'-01';
+  const bills=(await db(`SELECT to_char(business_date,'YYYY-MM-DD') AS d,COUNT(*)::int AS n
+    FROM waybills WHERE order_status<>'取消'
+      AND business_date>=$1::date AND business_date<$1::date+interval '1 month'
+    GROUP BY 1`,[from])).rows;
+  const plans=(await db(`SELECT to_char(planned_date,'YYYY-MM-DD') AS d,COUNT(*)::int AS n
+    FROM planned_waybills WHERE status IN ('待排车','已预派')
+      AND planned_date>=$1::date AND planned_date<$1::date+interval '1 month'
+    GROUP BY 1`,[from])).rows;
+  const days={};
+  for(const r of bills)days[r.d]={bills:r.n,plans:0};
+  for(const r of plans){(days[r.d]=days[r.d]||{bills:0,plans:0}).plans=r.n}
+  return {month,days};
+}
+
 async function todoSummary(u){
   allow(u,['admin','dispatcher']);
   const hours=await unloadingTimeoutHours();
