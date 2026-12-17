@@ -285,13 +285,14 @@ if(method==='POST'&&pathname==='/api/local-setup/activate'){
 }
 if(method==='POST'&&pathname==='/api/login'){let b=await body(req);let r=await db('SELECT * FROM users WHERE phone=$1 AND active=true AND deleted_at IS NULL',[b.phone||'']);assert(r.rowCount&&await bcrypt.compare(String(b.password||''),r.rows[0].password_hash),'账号或密码错误',401);let token=crypto.randomBytes(32).toString('base64url'),user=r.rows[0];await db("INSERT INTO auth_sessions(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '12 hours')",[user.id,hashToken(token)]);return json(res,200,{token,user:{id:user.id,name:user.name,role:user.role,organization_id:user.organization_id}})}
 let u=await auth(req);if(method==='GET'&&pathname==='/api/me')return json(res,200,u);if(method==='POST'&&pathname==='/api/logout'){let token=req.headers.authorization.split(' ')[1];await db('UPDATE auth_sessions SET revoked_at=now() WHERE token_hash=$1',[hashToken(token)]);return json(res,200,{ok:true})}
-if(method==='GET'&&pathname==='/api/shippers'){allow(u,['admin','dispatcher']);let r=await db("SELECT id,name,active FROM organizations WHERE kind='shipper' AND deleted_at IS NULL ORDER BY active DESC,name");return json(res,200,r.rows)}
+if(method==='GET'&&pathname==='/api/shippers'){allow(u,['admin','dispatcher']);let r=await db("SELECT id,name,active,default_route FROM organizations WHERE kind='shipper' AND deleted_at IS NULL ORDER BY active DESC,name");return json(res,200,r.rows)}
+if(method==='GET'&&pathname==='/api/frequent-shippers')return json(res,200,await frequentShippers(u));
 if(method==='GET'&&pathname==='/api/idle-vehicles')return json(res,200,await idleVehicles(u));
 if(method==='GET'&&pathname==='/api/todo')return json(res,200,await todoSummary(u));
 if(method==='GET'&&pathname==='/api/calendar')return json(res,200,await calendarCounts(u,url));
 if(method==='POST'&&pathname==='/api/idle-vehicles/snooze'){allow(u,['admin','dispatcher']);let b=await body(req),vid=parseId(b.vehicle_id),on=b.snoozed!==false;if(on)await db('INSERT INTO vehicle_snooze(vehicle_id,day,created_by) VALUES($1,current_date,$2) ON CONFLICT(vehicle_id,day) DO UPDATE SET created_by=$2,created_at=now()',[vid,u.id]);else await db('DELETE FROM vehicle_snooze WHERE vehicle_id=$1 AND day=current_date',[vid]);return json(res,200,{ok:true,snoozed:on})}
-if(method==='GET'&&pathname==='/api/settings'){allow(u,['admin','dispatcher']);return json(res,200,{unloading_timeout_hours:await unloadingTimeoutHours()})}
-if(method==='PATCH'&&pathname==='/api/settings'){allow(u,['admin']);let b=await body(req),h=Number(b.unloading_timeout_hours);assert(Number.isFinite(h)&&h>0&&h<=168,'超时小时数须在 1-168 之间');await db("INSERT INTO app_settings(key,value,updated_at) VALUES('unloading_timeout_hours',$1,now()) ON CONFLICT(key) DO UPDATE SET value=$1,updated_at=now()",[String(h)]);return json(res,200,{unloading_timeout_hours:h})}
+if(method==='GET'&&pathname==='/api/settings'){allow(u,['admin','dispatcher']);const f=await frequentConfig();return json(res,200,{unloading_timeout_hours:await unloadingTimeoutHours(),frequent_shipper_days:f.days,frequent_shipper_limit:f.limit})}
+if(method==='PATCH'&&pathname==='/api/settings'){allow(u,['admin']);let b=await body(req),h=Number(b.unloading_timeout_hours);assert(Number.isFinite(h)&&h>0&&h<=168,'超时小时数须在 1-168 之间');await db("INSERT INTO app_settings(key,value,updated_at) VALUES('unloading_timeout_hours',$1,now()) ON CONFLICT(key) DO UPDATE SET value=$1,updated_at=now()",[String(h)]);if(b.frequent_shipper_days!==undefined){const v=Math.round(Number(b.frequent_shipper_days));assert(Number.isFinite(v)&&v>=1&&v<=365,'统计天数须在 1-365 之间');await db("INSERT INTO app_settings(key,value,updated_at) VALUES('frequent_shipper_days',$1,now()) ON CONFLICT(key) DO UPDATE SET value=$1,updated_at=now()",[String(v)])}if(b.frequent_shipper_limit!==undefined){const v=Math.round(Number(b.frequent_shipper_limit));assert(Number.isFinite(v)&&v>=1&&v<=20,'显示个数须在 1-20 之间');await db("INSERT INTO app_settings(key,value,updated_at) VALUES('frequent_shipper_limit',$1,now()) ON CONFLICT(key) DO UPDATE SET value=$1,updated_at=now()",[String(v)])}const f=await frequentConfig();return json(res,200,{unloading_timeout_hours:h,frequent_shipper_days:f.days,frequent_shipper_limit:f.limit})}
 if(method==='GET'&&pathname==='/api/vehicles'){allow(u,['admin','dispatcher']);let r=await db("SELECT v.id,v.plate,v.length_m,v.capacity_t,v.driver_user_id,v.active,v.external,v.status,v.usual_route,u.name AS driver_name,u.phone AS driver_phone,(SELECT w.route_name FROM trip_waybills tw JOIN trips t2 ON t2.id=tw.trip_id JOIN waybills w ON w.id=tw.waybill_id WHERE t2.vehicle_id=v.id AND w.order_status<>'取消' GROUP BY w.route_name ORDER BY COUNT(*) DESC LIMIT 1) AS suggested_route FROM vehicles v LEFT JOIN users u ON u.id=v.driver_user_id WHERE v.deleted_at IS NULL ORDER BY CASE v.status WHEN '在用' THEN 0 WHEN '维修' THEN 1 ELSE 2 END,v.plate");return json(res,200,r.rows)}
 function dayDiff(a,b){const A=Date.parse(a+'T00:00:00Z'),B=Date.parse(b+'T00:00:00Z');return Math.round((A-B)/86400000)}
 async function saveArrival(u,b,id=null){
@@ -355,7 +356,7 @@ if(method==='POST'&&pathname==='/api/catalog'){allow(u,['admin']);let b=await bo
 let edit=pathname.match(/^\/api\/(shippers|drivers|vehicles|catalog)\/(\d+)$/);
 if(method==='PATCH'&&edit){allow(u,['admin']);let kind=edit[1],id=parseId(edit[2]),b=await body(req);if(kind==='catalog'){assert(Object.keys(b).every(k=>['value','active'].includes(k)),'含不支持的字段');assert(Object.keys(b).length>0,'没有可保存的字段');let value=b.value===undefined?undefined:cleanText(b.value,250),active=b.active;assert(active===undefined||typeof active==='boolean','停用值无效');try{let r=await tx(async c=>{let old=await c.query('SELECT * FROM catalog_entries WHERE id=$1 FOR UPDATE',[id]);assert(old.rowCount,'档案不存在',404);let x=await c.query('UPDATE catalog_entries SET value=$1,active=$2,updated_at=now() WHERE id=$3 RETURNING id,kind,value,active',[value??old.rows[0].value,active??old.rows[0].active,id]);await c.query('INSERT INTO audit_logs(actor_id,action,subject_type,subject_id,note) VALUES($1,$2,$3,$4,$5)',[u.id,'编辑/停用选项','catalog',id,JSON.stringify({before:old.rows[0].value,after:x.rows[0].value,active:x.rows[0].active})]);return x.rows[0]});return json(res,200,r)}catch(e){if(e.code==='23505')throw fail(409,'该选项已存在');throw e}
  }
- if(kind==='shippers'){assert(Object.keys(b).every(k=>['name','active'].includes(k))&&Object.keys(b).length,'含不支持的字段');let name=b.name===undefined?undefined:cleanText(b.name,100);assert(b.active===undefined||typeof b.active==='boolean','停用值无效');try{let r=await tx(async c=>{let old=await c.query("SELECT * FROM organizations WHERE id=$1 AND kind='shipper' FOR UPDATE",[id]);assert(old.rowCount,'货主不存在',404);let x=await c.query('UPDATE organizations SET name=$1,active=$2 WHERE id=$3 RETURNING id,name,active',[name??old.rows[0].name,b.active??old.rows[0].active,id]);await c.query('INSERT INTO audit_logs(actor_id,action,subject_type,subject_id,note) VALUES($1,$2,$3,$4,$5)',[u.id,'编辑/停用货主','organization',id,JSON.stringify({before:old.rows[0].name,after:x.rows[0].name,active:x.rows[0].active})]);return x.rows[0]});return json(res,200,r)}catch(e){if(e.code==='23505')throw fail(409,'货主名称已存在');throw e}
+ if(kind==='shippers'){assert(Object.keys(b).every(k=>['name','active','default_route'].includes(k))&&Object.keys(b).length,'含不支持的字段');const dflt=b.default_route===undefined?undefined:(b.default_route?cleanText(b.default_route,250):null);let name=b.name===undefined?undefined:cleanText(b.name,100);assert(b.active===undefined||typeof b.active==='boolean','停用值无效');try{let r=await tx(async c=>{let old=await c.query("SELECT * FROM organizations WHERE id=$1 AND kind='shipper' FOR UPDATE",[id]);assert(old.rowCount,'货主不存在',404);let x=await c.query('UPDATE organizations SET name=$1,active=$2,default_route=$4 WHERE id=$3 RETURNING id,name,active,default_route',[name??old.rows[0].name,b.active??old.rows[0].active,id,dflt===undefined?old.rows[0].default_route:dflt]);await c.query('INSERT INTO audit_logs(actor_id,action,subject_type,subject_id,note) VALUES($1,$2,$3,$4,$5)',[u.id,'编辑/停用货主','organization',id,JSON.stringify({before:old.rows[0].name,after:x.rows[0].name,active:x.rows[0].active})]);return x.rows[0]});return json(res,200,r)}catch(e){if(e.code==='23505')throw fail(409,'货主名称已存在');throw e}
  }
  if(kind==='drivers'){assert(Object.keys(b).every(k=>['name','phone','id_card','active'].includes(k))&&Object.keys(b).length,'含不支持的字段');let name=b.name===undefined?undefined:cleanText(b.name,80),phone=b.phone===undefined?undefined:String(b.phone).trim();let idCard=b.id_card===undefined?undefined:String(b.id_card||'').trim();assert(idCard===undefined||!idCard||/^[0-9]{17}[0-9Xx]$/.test(idCard),'身份证号须为18位（末位可为X）');assert(phone===undefined||/^1\d{10}$/.test(phone),'手机号无效');assert(b.active===undefined||typeof b.active==='boolean','停用值无效');try{let r=await tx(async c=>{let old=await c.query("SELECT * FROM users WHERE id=$1 AND role='driver' FOR UPDATE",[id]);assert(old.rowCount,'司机不存在',404);let x=await c.query('UPDATE users SET name=$1,phone=$2,active=$3,id_card=$5 WHERE id=$4 RETURNING id,name,phone,id_card,active',[name??old.rows[0].name,phone??old.rows[0].phone,b.active??old.rows[0].active,id,idCard===undefined?old.rows[0].id_card:(idCard||null)]);if(!x.rows[0].active)await c.query('UPDATE auth_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL',[id]);await c.query('INSERT INTO audit_logs(actor_id,action,subject_type,subject_id,note) VALUES($1,$2,$3,$4,$5)',[u.id,'编辑/停用司机','user',id,JSON.stringify({before:old.rows[0].name,after:x.rows[0].name,active:x.rows[0].active})]);return x.rows[0]});return json(res,200,r)}catch(e){if(e.code==='23505')throw fail(409,'手机号已存在');throw e}
  }
@@ -841,6 +842,35 @@ async function calendarCounts(u,url){
   for(const r of bills)days[r.d]={bills:r.n,plans:0};
   for(const r of plans){(days[r.d]=days[r.d]||{bills:0,plans:0}).plans=r.n}
   return {month,days};
+}
+
+// ===== 常用货主快捷开单 =====
+async function numSetting(key,dflt){
+  const r=await db('SELECT value FROM app_settings WHERE key=$1',[key]);
+  const n=Number(r.rows[0]?.value);
+  return Number.isFinite(n)&&n>0?n:dflt;
+}
+async function frequentConfig(){
+  const days=Math.min(365,Math.round(await numSetting('frequent_shipper_days',90)));
+  const limit=Math.min(20,Math.round(await numSetting('frequent_shipper_limit',6)));
+  return {days,limit};
+}
+// 近 N 天发货票数最多的 M 个货主；线路优先取档案手填 default_route，否则取历史出现最多的线路
+async function frequentShippers(u){
+  allow(u,['admin','dispatcher']);
+  const {days,limit}=await frequentConfig();
+  const r=await db(`SELECT o.id,o.name,COUNT(w.id)::int AS bills,
+      COALESCE(NULLIF(o.default_route,''),
+        (SELECT w2.route_name FROM waybills w2
+          WHERE w2.shipper_id=o.id AND w2.order_status<>'取消' AND w2.route_name IS NOT NULL
+          GROUP BY w2.route_name ORDER BY COUNT(*) DESC,w2.route_name LIMIT 1)) AS route
+    FROM organizations o
+    JOIN waybills w ON w.shipper_id=o.id AND w.order_status<>'取消'
+      AND w.business_date >= current_date - ($1::int - 1)
+    WHERE o.kind='shipper' AND o.deleted_at IS NULL AND o.active=true
+    GROUP BY o.id,o.name,o.default_route
+    ORDER BY bills DESC,o.name LIMIT $2`,[days,limit]);
+  return {days,limit,items:r.rows.map(x=>({id:x.id,name:x.name,bills:x.bills,route:x.route||null}))};
 }
 
 async function todoSummary(u){

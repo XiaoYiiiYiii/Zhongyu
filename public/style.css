@@ -266,3 +266,24 @@ button.mini:hover{border-color:#0a7168;color:#0a7168}
 /* 运单日历：0 票日期灰显 */
 .cal-d:not(.has){color:#93a5a1;background:#fafcfb}
 .cal-d:not(.has):hover{background:#eef6f3;color:#47645c}
+/* ===== 常用货主快捷开单 ===== */
+.splitbtn{display:inline-flex;position:relative;align-items:stretch}
+.splitbtn>button:first-child{border-top-right-radius:0;border-bottom-right-radius:0}
+.splitbtn .split-caret{border-top-left-radius:0;border-bottom-left-radius:0;border-left:1px solid rgba(255,255,255,.35);min-width:26px;width:26px;padding:0 4px;font-size:11px;line-height:1}
+.splitbtn .split-caret[aria-expanded="true"]{filter:brightness(.94)}
+.freq-menu{position:absolute;top:calc(100% + 4px);right:0;z-index:20;min-width:230px;max-width:290px;background:#fff;border:1px solid #dce7e3;border-radius:10px;box-shadow:0 10px 28px #173c3620;padding:5px;display:grid;gap:2px}
+.freq-menu .muted{margin:4px 6px;font-size:12px}
+.freq-item{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;border:0;background:none;border-radius:7px;padding:7px 9px;min-height:0;cursor:pointer;color:#17302d}
+.freq-item:hover,.freq-item:focus-visible{background:#eef6f3;outline:none}
+.freq-item span{display:flex;align-items:baseline;gap:6px;font-size:13px;font-weight:700}
+.freq-item i{font-style:normal;font-weight:400;font-size:11px;color:#7b8f8a}
+.freq-item em{font-style:normal;font-size:11px;color:#5a726c}
+.freq-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 12px;padding:8px 10px;background:#f4faf8;border:1px solid #dce7e3;border-radius:9px}
+.freq-chips-label{font-size:12px;color:#7b8f8a;margin-right:2px}
+.freq-chip{border:1px solid #dbe6e2;background:#fff;color:#33504b;border-radius:20px;font-size:12px;padding:4px 10px;min-height:0;width:auto;cursor:pointer;white-space:nowrap}
+.freq-chip:hover{border-color:#71ada0;color:#17302d}
+.freq-chip.on{border-color:#168579;background:#def2ec;color:#0d5c46;font-weight:700}
+@media(max-width:700px){
+  .freq-menu{min-width:0;right:auto;left:0;max-width:calc(100vw - 40px)}
+  .freq-chips{gap:5px;padding:7px 8px}
+}
