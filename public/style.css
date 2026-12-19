@@ -291,3 +291,9 @@ button.mini:hover{border-color:#0a7168;color:#0a7168}
 /* 货主对账：合计行 */
 table tfoot td{background:var(--surface-2,#f1f7f5);font-weight:600;border-top:2px solid var(--border,#cfe0da)}
 [data-theme="dark"] table tfoot td{background:#16241f}
+
+/* 账号体系：待审核徽标与弱化删除按钮 */
+.badge.st-wait{background:#fdf0d8;color:#8a5a09}
+button.danger.weak{background:transparent;border-color:#e8cfcf;color:#a85555}
+button.danger.weak:hover{background:#fdf3f3;color:#b33636}
+#register textarea{width:100

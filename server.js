@@ -22,13 +22,16 @@ const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application
 const fail=(status,message)=>Object.assign(new Error(message),{status});
 const assert=(condition,message,status=400)=>{if(!condition)throw fail(status,message)};
 const parseId=x=>{const n=Number(x);assert(Number.isSafeInteger(n)&&n>0,'无效 ID');return n};
+const maskPhone=p=>{const s=String(p||'');return s.length>=11?s.slice(0,3)+'****'+s.slice(7):s};
+const strongPwd=pw=>typeof pw==='string'&&pw.length>=8&&pw.length<=128&&/[A-Za-z]/.test(pw)&&/[0-9]/.test(pw);
+const APPLY_ROLES=['dispatcher','driver','customer'];
 const hashToken=t=>crypto.createHash('sha256').update(t).digest('hex');
 const cleanText=(x,max=250)=>{assert(typeof x==='string'&&x.trim()&&x.length<=max,'必填文本无效');return x.trim()};
 const optional=(x,max=1000)=>x==null||x===''?null:cleanText(x,max);
 const quantity=(n,positive=false)=>{assert(Number.isSafeInteger(n)&&(positive?n>0:n>=0),'数量须为有效整数');return n};
 const db=async(q,args=[])=>pool.query(q,args);
 async function body(req){let chunks=[],size=0;for await(const c of req){size+=c.length;if(size>4*1024*1024)throw fail(413,'请求体过大（上限 4MB）');chunks.push(c)}try{return JSON.parse(Buffer.concat(chunks).toString()||'{}')}catch{throw fail(400,'JSON 格式错误')}}
-async function auth(req){let token=/^Bearer (.+)$/i.exec(req.headers.authorization||'')?.[1];assert(token,'请先登录',401);let r=await db('SELECT u.id,u.name,u.phone,u.role,u.organization_id FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now() AND u.active=true AND u.deleted_at IS NULL',[hashToken(token)]);assert(r.rowCount,'登录已失效',401);return r.rows[0]}
+async function auth(req){let token=/^Bearer (.+)$/i.exec(req.headers.authorization||'')?.[1];assert(token,'请先登录',401);let r=await db(`SELECT u.id,u.name,u.phone,u.role,u.organization_id FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now() AND u.active=true AND u.status='approved' AND u.deleted_at IS NULL`,[hashToken(token)]);assert(r.rowCount,'登录已失效',401);return r.rows[0]}
 const allow=(u,roles)=>assert(roles.includes(u.role),'无操作权限',403);
 async function tx(work){let c=await pool.connect();try{await c.query('BEGIN');let result=await work(c);await c.query('COMMIT');return result}catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}}
 async function event(c,kind,id,action,oldv,newv,u,note=null){await c.query('INSERT INTO status_events(subject_type,subject_id,event_type,old_value,new_value,actor_id,note) VALUES($1,$2,$3,$4,$5,$6,$7)',[kind,id,action,oldv,newv,u.id,note]);await c.query('INSERT INTO audit_logs(actor_id,action,subject_type,subject_id,note) VALUES($1,$2,$3,$4,$5)',[u.id,action,kind,id,note])}
@@ -283,7 +286,20 @@ if(method==='POST'&&pathname==='/api/local-setup/activate'){
  assert(/^1\d{10}$/.test(phone),'请输入11位手机号');assert(password.length>=8&&password.length<=128,'本机测试密码需为8到128位');assert(/^[A-Za-z0-9_-]{20,100}$/.test(code),'激活码格式无效');
  let result=await tx(async c=>{let t=await c.query('SELECT * FROM local_setup_tokens WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE',[hashToken(code)]);assert(t.rowCount,'激活码无效或已使用',403);let existing=await c.query('SELECT id FROM users WHERE phone=$1',[phone]);assert(!existing.rowCount,'手机号已存在，请换一个手机号或使用原账号登录',409);let o=await c.query("SELECT id FROM organizations WHERE name='中宇物流' AND deleted_at IS NULL");if(!o.rowCount)o=await c.query("INSERT INTO organizations(name,kind) VALUES('中宇物流','operator') RETURNING id");let h=await bcrypt.hash(password,12);let u=await c.query("INSERT INTO users(organization_id,phone,name,password_hash,role) VALUES($1,$2,$3,$4,'admin') RETURNING id",[o.rows[0].id,phone,name,h]);await c.query('UPDATE local_setup_tokens SET consumed_at=now() WHERE id=$1',[t.rows[0].id]);await c.query('INSERT INTO audit_logs(actor_id,action,subject_type,subject_id,note) VALUES($1,$2,$3,$4,$5)',[u.rows[0].id,'本机激活','user',u.rows[0].id,'一次性激活码']);return {id:u.rows[0].id}});return json(res,201,{ok:true,id:result.id})
 }
-if(method==='POST'&&pathname==='/api/login'){let b=await body(req);let r=await db('SELECT * FROM users WHERE phone=$1 AND active=true AND deleted_at IS NULL',[b.phone||'']);assert(r.rowCount&&await bcrypt.compare(String(b.password||''),r.rows[0].password_hash),'账号或密码错误',401);let token=crypto.randomBytes(32).toString('base64url'),user=r.rows[0];await db("INSERT INTO auth_sessions(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '12 hours')",[user.id,hashToken(token)]);return json(res,200,{token,user:{id:user.id,name:user.name,role:user.role,organization_id:user.organization_id}})}
+if(method==='POST'&&pathname==='/api/login'){let b=await body(req);let r=await db('SELECT * FROM users WHERE phone=$1 AND deleted_at IS NULL',[b.phone||'']);assert(r.rowCount,'账号或密码错误',401);let user=r.rows[0];assert(await bcrypt.compare(String(b.password||''),user.password_hash),'账号或密码错误',401);if(user.status==='pending')throw fail(403,'账号正在审核中，请等待管理员审核后再登录');if(user.status==='rejected')throw fail(403,'审核未通过'+(user.reject_reason?'：'+user.reject_reason:''));assert(user.active,'账号已停用，请联系管理员',403);let token=crypto.randomBytes(32).toString('base64url');await db("INSERT INTO auth_sessions(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '12 hours')",[user.id,hashToken(token)]);return json(res,200,{token,user:{id:user.id,name:user.name,role:user.role,organization_id:user.organization_id}})}
+if(method==='POST'&&pathname==='/api/register'){
+ let b=await body(req);
+ let name=cleanText(String(b.name||''),80),phone=String(b.phone||'').trim(),password=String(b.password||''),role=String(b.role||''),note=optional(b.note,500);
+ assert(/^1[0-9]{10}$/.test(phone),'请输入11位手机号');
+ assert(APPLY_ROLES.includes(role),'申请角色只能是调度员、司机或货主');
+ assert(strongPwd(password),'密码至少8位，且需同时包含字母和数字');
+ let dup=await db('SELECT 1 FROM users WHERE phone=$1 AND deleted_at IS NULL',[phone]);
+ assert(!dup.rowCount,'该手机号已注册（含停用、待审核账号），请直接登录或联系管理员',409);
+ let hash=await bcrypt.hash(password,12);
+ let r=await db("INSERT INTO users(phone,name,password_hash,role,status,applied_role,apply_note,applied_at,active) VALUES($1,$2,$3,$4,'pending',$4,$5,now(),true) RETURNING id",[phone,name,hash,role,note]);
+ await db('INSERT INTO audit_logs(actor_id,action,subject_type,subject_id,note) VALUES(NULL,$1,$2,$3,$4)',['自助注册申请','user',r.rows[0].id,role]);
+ return json(res,201,{ok:true,message:'注册成功，等待管理员审核后才能登录'});
+}
 let u=await auth(req);if(method==='GET'&&pathname==='/api/me')return json(res,200,u);if(method==='POST'&&pathname==='/api/logout'){let token=req.headers.authorization.split(' ')[1];await db('UPDATE auth_sessions SET revoked_at=now() WHERE token_hash=$1',[hashToken(token)]);return json(res,200,{ok:true})}
 if(method==='GET'&&pathname==='/api/shippers'){allow(u,['admin','dispatcher']);let r=await db("SELECT id,name,active,default_route FROM organizations WHERE kind='shipper' AND deleted_at IS NULL ORDER BY active DESC,name");return json(res,200,r.rows)}
 if(method==='GET'&&pathname==='/api/frequent-shippers')return json(res,200,await frequentShippers(u));
@@ -342,10 +358,133 @@ async function lastArrival(batch){
 }
 if(method==='GET'&&pathname==='/api/arrivals')return json(res,200,await listArrivals(url));
 if(method==='GET'&&pathname==='/api/arrivals/last')return json(res,200,await lastArrival(String(url.searchParams.get('batch_no')||'').trim()));
-if(method==='GET'&&pathname==='/api/accounts'){allow(u,['admin']);let r=await db("SELECT id,name,phone,role,active,created_at FROM users WHERE deleted_at IS NULL ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'dispatcher' THEN 1 WHEN 'driver' THEN 2 ELSE 3 END,id");return json(res,200,r.rows)}
-if(method==='POST'&&pathname==='/api/accounts'){allow(u,['admin']);let b=await body(req),name=cleanText(b.name,80),phone=String(b.phone||'').trim(),password=String(b.password||''),role=String(b.role||'');assert(/^1[0-9]{10}$/.test(phone),'手机号须为11位');assert(password.length>=8&&password.length<=128,'初始密码需8到128位');assert(['admin','dispatcher','driver','customer'].includes(role),'角色无效');let hash=await bcrypt.hash(password,12);try{let r=await tx(async c=>{let org=await c.query("SELECT id FROM organizations WHERE name='中宇物流' AND kind='operator'");assert(org.rowCount,'运营单位不存在');let row=await c.query("INSERT INTO users(organization_id,phone,name,password_hash,role) VALUES($1,$2,$3,$4,$5) RETURNING id,name,phone,role,active",[org.rows[0].id,phone,name,hash,role]);await c.query('INSERT INTO audit_logs(actor_id,action,subject_type,subject_id,note) VALUES($1,$2,$3,$4,$5)',[u.id,'新增账号','user',row.rows[0].id,role]);return row.rows[0]});return json(res,201,r)}catch(e){if(e.code==='23505')throw fail(409,'手机号已存在');throw e}}
+// ===== 账号体系：注册审核 / 手机号脱敏 / 软删除 =====
+if(method==='GET'&&pathname==='/api/accounts'){
+ allow(u,['admin']);
+ let scope=url.searchParams.get('scope')||'live';
+ assert(['live','pending','deleted','all'].includes(scope),'筛选范围无效');
+ let where='deleted_at IS NULL';
+ if(scope==='pending')where="deleted_at IS NULL AND status='pending'";
+ else if(scope==='deleted')where='deleted_at IS NOT NULL';
+ else if(scope==='all')where='true';
+ let r=await db(`SELECT id,name,phone,role,active,status,applied_role,apply_note,applied_at,reject_reason,reviewed_at,created_at,deleted_at FROM users WHERE ${where} ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END,CASE role WHEN 'admin' THEN 0 WHEN 'dispatcher' THEN 1 WHEN 'driver' THEN 2 ELSE 3 END,id`);
+ return json(res,200,r.rows.map(x=>({...x,phone:maskPhone(x.phone)})));
+}
+if(method==='POST'&&pathname==='/api/accounts'){
+ allow(u,['admin']);
+ let b=await body(req),name=cleanText(b.name,80),phone=String(b.phone||'').trim(),password=String(b.password||''),role=String(b.role||'');
+ assert(/^1[0-9]{10}$/.test(phone),'手机号须为11位');
+ assert(password.length>=8&&password.length<=128,'初始密码需8到128位');
+ assert(['admin','dispatcher','driver','customer'].includes(role),'角色无效');
+ let hash=await bcrypt.hash(password,12);
+ try{
+  let r=await tx(async c=>{
+   let org=await c.query("SELECT id FROM organizations WHERE name='中宇物流' AND kind='operator'");
+   assert(org.rowCount,'运营单位不存在');
+   let row=await c.query("INSERT INTO users(organization_id,phone,name,password_hash,role,status) VALUES($1,$2,$3,$4,$5,'approved') RETURNING id,name,phone,role,active",[org.rows[0].id,phone,name,hash,role]);
+   await c.query('INSERT INTO audit_logs(actor_id,action,subject_type,subject_id,note) VALUES($1,$2,$3,$4,$5)',[u.id,'新增账号','user',row.rows[0].id,role]);
+   return row.rows[0];
+  });
+  return json(res,201,{...r,phone:maskPhone(r.phone)});
+ }catch(e){if(e.code==='23505')throw fail(409,'手机号已存在');throw e}
+}
 const ACCP='/api/accounts/';
-if(method==='PATCH'&&pathname.startsWith(ACCP)){allow(u,['admin']);let seg=pathname.slice(ACCP.length);assert(/^[0-9]+$/.test(seg),'无效 ID');let id=parseId(seg),b=await body(req);let out=await tx(async c=>{let t=await c.query('SELECT * FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE',[id]);assert(t.rowCount,'账号不存在',404);let target=t.rows[0];if(Number(target.id)===Number(u.id)){if(b.active===false)throw fail(400,'不能停用自己的账号');if(b.role&&b.role!=='admin')throw fail(400,'不能降低自己的管理员权限')}if(b.active===false&&target.role==='admin'){let n=await c.query("SELECT count(*)::int n FROM users WHERE role='admin' AND active=true AND deleted_at IS NULL");assert(n.rows[0].n>1,'至少要保留一个启用中的管理员')}let sets=[],args=[];if(b.name!==undefined)sets.push('name=$'+args.push(cleanText(b.name,80)));if(b.role!==undefined){assert(['admin','dispatcher','driver','customer'].includes(b.role),'角色无效');sets.push('role=$'+args.push(b.role))}if(b.active!==undefined){assert(typeof b.active==='boolean','active 必须为布尔值');sets.push('active=$'+args.push(b.active))}if(b.password!==undefined){let pw=String(b.password);assert(pw.length>=8&&pw.length<=128,'密码需8到128位');sets.push('password_hash=$'+args.push(await bcrypt.hash(pw,12)))}assert(sets.length,'没有要修改的字段');let r=await c.query('UPDATE users SET '+sets.join(',')+' WHERE id=$'+args.push(id)+' RETURNING id,name,phone,role,active',args);await c.query('INSERT INTO audit_logs(actor_id,action,subject_type,subject_id,note) VALUES($1,$2,$3,$4,$5)',[u.id,'修改账号','user',id,Object.keys(b).join(',')]);return r.rows[0]});return json(res,200,out)}
+const VIEWPHONE=/^\/api\/accounts\/(\d+)\/phone$/;
+if(method==='GET'&&VIEWPHONE.test(pathname)){
+ allow(u,['admin']);
+ let id=parseId(pathname.match(VIEWPHONE)[1]);
+ let r=await db('SELECT id,name,phone FROM users WHERE id=$1',[id]);
+ assert(r.rowCount,'账号不存在',404);
+ await db('INSERT INTO phone_view_logs(actor_id,target_user_id,note) VALUES($1,$2,$3)',[u.id,id,'账号管理页查看完整手机号']);
+ return json(res,200,{id,phone:r.rows[0].phone});
+}
+const REVIEWP=/^\/api\/accounts\/(\d+)\/review$/;
+if(method==='POST'&&REVIEWP.test(pathname)){
+ allow(u,['admin']);
+ let id=parseId(pathname.match(REVIEWP)[1]),b=await body(req),action=String(b.action||'');
+ assert(['approve','reject'].includes(action),'审核动作无效');
+ let out=await tx(async c=>{
+  let t=await c.query('SELECT * FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE',[id]);
+  assert(t.rowCount,'账号不存在',404);
+  let target=t.rows[0];
+  assert(target.status==='pending'||(action==='approve'&&target.status==='rejected'),'该账号不在待审核状态',409);
+  if(action==='approve'){
+   let role=b.role||target.applied_role||target.role;
+   assert(['admin','dispatcher','driver','customer'].includes(role),'角色无效');
+   let r=await c.query("UPDATE users SET status='approved',active=true,role=$2,reviewed_by=$3,reviewed_at=now(),reject_reason=NULL WHERE id=$1 RETURNING id,name,role,status,active",[id,role,u.id]);
+   await c.query('INSERT INTO audit_logs(actor_id,action,subject_type,subject_id,note) VALUES($1,$2,$3,$4,$5)',[u.id,'审核通过','user',id,role]);
+   return r.rows[0];
+  }
+  let reason=cleanText(String(b.reason||''),300);
+  let r=await c.query("UPDATE users SET status='rejected',active=false,reject_reason=$2,reviewed_by=$3,reviewed_at=now() WHERE id=$1 RETURNING id,name,role,status,active,reject_reason",[id,reason,u.id]);
+  await c.query('INSERT INTO audit_logs(actor_id,action,subject_type,subject_id,note) VALUES($1,$2,$3,$4,$5)',[u.id,'审核拒绝','user',id,reason]);
+  return r.rows[0];
+ });
+ return json(res,200,out);
+}
+const RESTOREP=/^\/api\/accounts\/(\d+)\/restore$/;
+if(method==='POST'&&RESTOREP.test(pathname)){
+ allow(u,['admin']);
+ let id=parseId(pathname.match(RESTOREP)[1]);
+ let out=await tx(async c=>{
+  let t=await c.query('SELECT * FROM users WHERE id=$1 AND deleted_at IS NOT NULL FOR UPDATE',[id]);
+  assert(t.rowCount,'已删除账号中找不到该记录',404);
+  let phone=t.rows[0].phone;
+  let dup=await c.query('SELECT 1 FROM users WHERE phone=$1 AND deleted_at IS NULL',[phone]);
+  assert(!dup.rowCount,'该手机号已被其他在用账号占用，无法恢复',409);
+  let r=await c.query('UPDATE users SET deleted_at=NULL,deleted_by=NULL,active=true WHERE id=$1 RETURNING id,name,phone,role,status,active',[id]);
+  await c.query('INSERT INTO audit_logs(actor_id,action,subject_type,subject_id,note) VALUES($1,$2,$3,$4,$5)',[u.id,'恢复账号','user',id,phone.slice(-4)]);
+  return r.rows[0];
+ });
+ return json(res,200,{...out,phone:maskPhone(out.phone)});
+}
+if(method==='DELETE'&&pathname.startsWith(ACCP)){
+ allow(u,['admin']);
+ let seg=pathname.slice(ACCP.length);
+ assert(/^[0-9]+$/.test(seg),'无效 ID');
+ let id=parseId(seg);
+ assert(Number(id)!==Number(u.id),'不能删除自己的账号',400);
+ let out=await tx(async c=>{
+  let t=await c.query('SELECT * FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE',[id]);
+  assert(t.rowCount,'账号不存在',404);
+  let target=t.rows[0];
+  if(target.role==='admin'){
+   let n=await c.query("SELECT count(*)::int n FROM users WHERE role='admin' AND active=true AND status='approved' AND deleted_at IS NULL AND id<>$1",[id]);
+   assert(n.rows[0].n>0,'系统至少要保留一个启用中的管理员，不能删除',409);
+  }
+  await c.query('UPDATE users SET deleted_at=now(),deleted_by=$2,active=false WHERE id=$1',[id,u.id]);
+  await c.query('UPDATE auth_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL',[id]);
+  await c.query('INSERT INTO audit_logs(actor_id,action,subject_type,subject_id,note) VALUES($1,$2,$3,$4,$5)',[u.id,'删除账号','user',id,target.role]);
+  return {id};
+ });
+ return json(res,200,{ok:true,...out});
+}
+if(method==='PATCH'&&pathname.startsWith(ACCP)){
+ allow(u,['admin']);
+ let seg=pathname.slice(ACCP.length);
+ assert(/^[0-9]+$/.test(seg),'无效 ID');
+ let id=parseId(seg),b=await body(req);
+ let out=await tx(async c=>{
+  let t=await c.query('SELECT * FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE',[id]);
+  assert(t.rowCount,'账号不存在',404);
+  let target=t.rows[0];
+  if(Number(target.id)===Number(u.id)){if(b.active===false)throw fail(400,'不能停用自己的账号');if(b.role&&b.role!=='admin')throw fail(400,'不能降低自己的管理员权限')}
+  if(b.active===false&&target.role==='admin'){
+   let n=await c.query("SELECT count(*)::int n FROM users WHERE role='admin' AND active=true AND deleted_at IS NULL AND id<>$1",[id]);
+   assert(n.rows[0].n>0,'至少要保留一个启用中的管理员');
+  }
+  let sets=[],args=[];
+  if(b.name!==undefined)sets.push('name=$'+args.push(cleanText(b.name,80)));
+  if(b.role!==undefined){assert(['admin','dispatcher','driver','customer'].includes(b.role),'角色无效');sets.push('role=$'+args.push(b.role))}
+  if(b.active!==undefined){assert(typeof b.active==='boolean','active 必须为布尔值');sets.push('active=$'+args.push(b.active))}
+  if(b.password!==undefined){let pw=String(b.password);assert(pw.length>=8&&pw.length<=128,'密码需8到128位');sets.push('password_hash=$'+args.push(await bcrypt.hash(pw,12)))}
+  assert(sets.length,'没有要修改的字段');
+  let r=await c.query('UPDATE users SET '+sets.join(',')+' WHERE id=$'+args.push(id)+' RETURNING id,name,phone,role,active,status',args);
+  await c.query('INSERT INTO audit_logs(actor_id,action,subject_type,subject_id,note) VALUES($1,$2,$3,$4,$5)',[u.id,'修改账号','user',id,Object.keys(b).join(',')]);
+  return r.rows[0];
+ });
+ return json(res,200,{...out,phone:maskPhone(out.phone)});
+}
 if(method==='GET'&&pathname==='/api/drivers'){allow(u,['admin','dispatcher']);let r=await db("SELECT id,name,phone,id_card,active FROM users WHERE role='driver' AND deleted_at IS NULL ORDER BY id DESC LIMIT 500");return json(res,200,r.rows)}
 if(method==='POST'&&pathname==='/api/shippers'){allow(u,['admin']);let b=await body(req),name=cleanText(b.name,100);try{let r=await db("INSERT INTO organizations(name,kind) VALUES($1,'shipper') RETURNING id,name",[name]);await db('INSERT INTO audit_logs(actor_id,action,subject_type,subject_id) VALUES($1,$2,$3,$4)',[u.id,'新增货主','organization',r.rows[0].id]);return json(res,201,r.rows[0])}catch(e){if(e.code==='23505')throw fail(409,'货主名称已存在');throw e}}
 if(method==='POST'&&pathname==='/api/drivers'){allow(u,['admin']);let b=await body(req),name=cleanText(b.name,80),phone=String(b.phone||'').trim(),password=String(b.password||'');assert(/^1\d{10}$/.test(phone),'司机手机号须为11位');assert(password.length>=8&&password.length<=128,'本机司机初始密码需为8到128位');let idCard=String(b.id_card||'').trim();assert(!idCard||/^[0-9]{17}[0-9Xx]$/.test(idCard),'身份证号须为18位（末位可为X）');let hash=await bcrypt.hash(password,12);try{let r=await tx(async c=>{let org=await c.query("SELECT id FROM organizations WHERE name='中宇物流' AND kind='operator'");assert(org.rowCount,'运营单位不存在');let row=await c.query("INSERT INTO users(organization_id,phone,name,password_hash,role,id_card) VALUES($1,$2,$3,$4,'driver',$5) RETURNING id,name,phone,id_card,active",[org.rows[0].id,phone,name,hash,idCard||null]);await c.query('INSERT INTO audit_logs(actor_id,action,subject_type,subject_id) VALUES($1,$2,$3,$4)',[u.id,'新增司机','user',row.rows[0].id]);return row.rows[0]});return json(res,201,r)}catch(e){if(e.code==='23505')throw fail(409,'手机号已存在');throw e}}
