@@ -522,6 +522,82 @@ if(method==='GET'&&pathname==='/api/stats'){
   counts:shape(cur),prev:shape(prev),series,byRoute,byShipper,byVehicle,byDriver,
   generatedAt:new Date().toISOString()});
 }
+// ===== 货主对账 =====
+async function shipperStatement(u,sidRaw,from,to){
+ allow(u,['admin','dispatcher','customer']);
+ let sid=sidRaw;
+ if(u.role==='customer')sid=String(u.organization_id);
+ assert(sid,'请选择货主');
+ const id=parseId(sid);
+ assert(/^\d{4}-\d{2}-\d{2}$/.test(from)&&/^\d{4}-\d{2}-\d{2}$/.test(to),'日期无效');
+ assert(from<=to,'开始日期不能晚于结束日期');
+ const span=Math.round((Date.parse(to)-Date.parse(from))/86400000)+1;
+ assert(span>=1&&span<=366,'对账区间需在 366 天以内');
+ const s=await db('SELECT id,name FROM organizations WHERE id=$1 AND deleted_at IS NULL',[id]);
+ assert(s.rowCount,'货主不存在',404);
+ const raw=(await db(`WITH lines AS (
+   SELECT wi.waybill_id,wi.line_no,wi.shipper_id,wi.cargo_name,wi.specification,wi.batch_no,wi.pieces,wi.frames
+   FROM waybill_items wi
+   UNION ALL
+   SELECT w.id,1,w.shipper_id,w.cargo_name,w.specification,w.batch_no,w.pieces,w.frames
+   FROM waybills w WHERE NOT EXISTS(SELECT 1 FROM waybill_items x WHERE x.waybill_id=w.id)
+  )
+  SELECT l.waybill_id,l.line_no,to_char(w.business_date,'YYYY-MM-DD') AS business_date,w.waybill_no,
+   COALESCE(v.plate,'') AS plate,w.required_length_m::float AS required_length_m,
+   COALESCE(du.name,'') AS driver_name,w.route_name,l.cargo_name,l.specification,COALESCE(l.batch_no,'') AS batch_no,
+   l.pieces,l.frames,w.order_status,rc.received_pieces,
+   (SELECT COUNT(*)::int FROM waybill_items x WHERE x.waybill_id=w.id) AS item_count,
+   (SELECT COUNT(DISTINCT x.shipper_id)::int FROM waybill_items x WHERE x.waybill_id=w.id) AS shipper_count
+  FROM lines l JOIN waybills w ON w.id=l.waybill_id
+  LEFT JOIN trip_waybills tw ON tw.waybill_id=w.id LEFT JOIN trips t ON t.id=tw.trip_id
+  LEFT JOIN vehicles v ON v.id=t.vehicle_id LEFT JOIN users du ON du.id=t.driver_user_id
+  LEFT JOIN receipts rc ON rc.waybill_id=w.id
+  WHERE l.shipper_id=$1 AND w.order_status<>'取消' AND w.business_date BETWEEN $2::date AND $3::date
+  ORDER BY w.business_date DESC,w.id DESC,l.line_no`,[id,from,to])).rows;
+ const rows=raw.map(r=>{const lines=Math.max(1,Number(r.item_count)||0),shs=Math.max(1,Number(r.shipper_count)||0);
+  return {...r,carpool:lines>1?(shs>1?`拼车 · 共${lines}行 / ${shs}个货主`:`多批号 · 共${lines}行`):''}});
+ const summary={bills:new Set(rows.map(r=>Number(r.waybill_id))).size,lines:rows.length,
+  pieces:rows.reduce((a,r)=>a+(Number(r.pieces)||0),0),frames:rows.reduce((a,r)=>a+(Number(r.frames)||0),0)};
+ const map=new Map();
+ for(const r of rows){const k=r.cargo_name+'\u0001'+r.specification;
+  const c=map.get(k)||{cargo_name:r.cargo_name,specification:r.specification,pieces:0,frames:0,lines:0};
+  c.pieces+=Number(r.pieces)||0;c.frames+=Number(r.frames)||0;c.lines++;map.set(k,c)}
+ const byCargo=[...map.values()].sort((a,b)=>b.pieces-a.pieces||String(a.cargo_name).localeCompare(String(b.cargo_name),'zh'));
+ return {shipper:{id:Number(s.rows[0].id),name:s.rows[0].name},from,to,span,rows,summary,byCargo};
+}
+if(method==='GET'&&pathname==='/api/shipper-statement'){
+ const d=await shipperStatement(u,url.searchParams.get('shipper_id'),url.searchParams.get('from')||'',url.searchParams.get('to')||'');
+ return json(res,200,d);
+}
+if(method==='GET'&&pathname==='/api/export/shipper-statement'){
+ const d=await shipperStatement(u,url.searchParams.get('shipper_id'),url.searchParams.get('from')||'',url.searchParams.get('to')||'');
+ const out=[];
+ for(const r of d.rows)out.push({__k:'d',...r});
+ out.push({__k:'t',label:`共 ${d.summary.bills} 车 / ${d.summary.lines} 行`,pieces:d.summary.pieces,frames:d.summary.frames});
+ out.push({__k:'gap'});
+ out.push({__k:'h',label:'按货名 + 规格汇总'});
+ for(const c of d.byCargo)out.push({__k:'c',cargo_name:c.cargo_name,specification:c.specification,pieces:c.pieces,frames:c.frames,lines:c.lines});
+ const columns=[
+  {header:'日期',width:12,value:r=>r.__k==='d'?r.business_date:r.__k==='t'?'合计':r.__k==='h'?r.label:''},
+  {header:'运单号',width:20,value:r=>r.__k==='d'?r.waybill_no:r.__k==='t'?r.label:''},
+  {header:'车牌',width:14,value:r=>r.__k==='d'?(r.plate||'待派车'):''},
+  {header:'车型',width:10,value:r=>r.__k==='d'?`${r.required_length_m} 米`:''},
+  {header:'司机',width:12,value:r=>r.__k==='d'?r.driver_name:''},
+  {header:'送货线路',width:18,value:r=>r.__k==='d'?r.route_name:''},
+  {header:'货名',width:16,value:r=>r.__k==='d'||r.__k==='c'?r.cargo_name:''},
+  {header:'规格',width:14,value:r=>r.__k==='d'||r.__k==='c'?r.specification:''},
+  {header:'批号',width:14,value:r=>r.__k==='d'?r.batch_no:''},
+  {header:'件数',width:8,value:r=>r.__k==='d'||r.__k==='t'||r.__k==='c'?r.pieces:''},
+  {header:'架数',width:8,value:r=>r.__k==='d'||r.__k==='t'||r.__k==='c'?r.frames:''},
+  {header:'拼车说明',width:20,value:r=>r.__k==='d'?r.carpool:''},
+  {header:'运单状态',width:10,value:r=>r.__k==='d'?r.order_status:''},
+  {header:'签收情况',width:16,value:r=>r.__k==='d'?(r.received_pieces==null?'待签收':`已签收 ${r.received_pieces} 件`):''}
+ ];
+ const buf=buildXlsx({sheetName:'货主对账',title:`${d.shipper.name} 对账单 · ${d.from} 至 ${d.to}`,columns,rows:out});
+ const name=encodeURIComponent(`货主对账单-${d.shipper.name}-${d.from}_${d.to}.xlsx`);
+ res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Content-Disposition':`attachment; filename="shipper-statement.xlsx"; filename*=UTF-8''${name}`,'Content-Length':buf.length,'Cache-Control':'no-store'});
+ res.end(buf);return;
+}
 if(method==='GET'&&pathname==='/api/export/waybills'){
  allow(u,['admin','dispatcher']);
  const date=url.searchParams.get('date')||new Date().toISOString().slice(0,10);

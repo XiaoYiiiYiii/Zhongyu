@@ -287,3 +287,7 @@ button.mini:hover{border-color:#0a7168;color:#0a7168}
   .freq-menu{min-width:0;right:auto;left:0;max-width:calc(100vw - 40px)}
   .freq-chips{gap:5px;padding:7px 8px}
 }
+
+/* 货主对账：合计行 */
+table tfoot td{background:var(--surface-2,#f1f7f5);font-weight:600;border-top:2px solid var(--border,#cfe0da)}
+[data-theme="dark"] table tfoot td{background:#16241f}
