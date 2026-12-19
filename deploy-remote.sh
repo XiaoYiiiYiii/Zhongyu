@@ -25,7 +25,7 @@ $SSH "$USER@$HOST" "cd /tmp && rm -rf zy && mkdir zy && cd zy && \
 echo "== 3) 覆盖改动文件 =="
 $SSH "$USER@$HOST" "cd /tmp/zy/zhongyu-main && \
   sudo cp server.js $APP/ && \
-  sudo cp public/app.js public/style.css $APP/public/ && \
+  sudo cp public/app.js public/style.css public/index.html $APP/public/ && \
   sudo mkdir -p $APP/lib && sudo cp lib/idle.js $APP/lib/ && \
   sudo cp sql/014_idle_vehicles.sql sql/015_frequent_shippers.sql sql/016_account_review.sql $APP/sql/ && \
   echo COPY_OK"
